@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import express from 'express'
 import { Server } from 'socket.io'
@@ -32,6 +33,23 @@ function validateRoomJoin(payload) {
   }
 
   return { displayName, roomName: roomName.toLowerCase() }
+}
+
+function validateMessage(payload) {
+  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+    return { error: 'Message requires an object with a text field.' }
+  }
+
+  if (typeof payload.text !== 'string') {
+    return { error: 'Message text must be a string.' }
+  }
+
+  const text = payload.text.trim()
+
+  if (!text) return { error: 'Message text cannot be empty.' }
+  if ([...text].length > 500) return { error: 'Message text must contain at most 500 characters.' }
+
+  return { text }
 }
 
 function acknowledge(callback, result) {
@@ -74,6 +92,33 @@ io.on('connection', (socket) => {
     delete socket.data.roomName
     delete socket.data.displayName
     acknowledge(callback, { ok: true })
+  })
+
+  socket.on('message:send', (payload, callback) => {
+    const reply = typeof payload === 'function' ? payload : callback
+    const { roomName, displayName } = socket.data
+    const room = `chat:${roomName}`
+
+    if (!roomName || !displayName || !socket.rooms.has(room)) {
+      acknowledge(reply, { ok: false, error: 'Join a room before sending a message.' })
+      return
+    }
+
+    const { text, error } = validateMessage(payload)
+
+    if (error) {
+      acknowledge(reply, { ok: false, error })
+      return
+    }
+
+    io.to(room).emit('message:new', {
+      id: randomUUID(),
+      roomName,
+      displayName,
+      text,
+      sentAt: new Date().toISOString(),
+    })
+    acknowledge(reply, { ok: true })
   })
 
   socket.on('disconnect', (reason) => {
