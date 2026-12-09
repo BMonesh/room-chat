@@ -4,6 +4,7 @@ import './App.css'
 
 const ACK_TIMEOUT = 5000
 const NEAR_BOTTOM = 48
+const UNCONFIRMED_DELIVERY = 'Delivery could not be confirmed. Your message may already have been sent.'
 const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 
 function formatMessageTime(sentAt) {
@@ -36,6 +37,7 @@ export default function App() {
     }
 
     function handleDisconnect() {
+      const sendWasPending = pendingRequest.current?.event === 'message:send'
       activeRoom.current = null
       pendingRequest.current = null
       setConnectionStatus('Disconnected')
@@ -43,7 +45,7 @@ export default function App() {
       setMessages([])
       setDraft('')
       setPending(null)
-      setError('')
+      setError(sendWasPending ? UNCONFIRMED_DELIVERY : '')
     }
 
     function handleConnectError() {
@@ -89,7 +91,7 @@ export default function App() {
     if (!socket.connected || pendingRequest.current) return
 
     // A disconnect invalidates this token before another request can start.
-    const token = Symbol(event)
+    const token = { event }
     pendingRequest.current = token
     setPending(event)
     setError('')
@@ -102,7 +104,7 @@ export default function App() {
 
       if (ackError) {
         if (event === 'message:send') {
-          setError('Delivery could not be confirmed. Your message may already have been sent.')
+          setError(UNCONFIRMED_DELIVERY)
         } else {
           socket.disconnect()
           setConnectionStatus('Connecting')
