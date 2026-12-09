@@ -1,8 +1,19 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { socket } from './socket.js'
 import './App.css'
 
 const ACK_TIMEOUT = 5000
+const NEAR_BOTTOM = 48
+const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+
+function formatMessageTime(sentAt) {
+  if (typeof sentAt !== 'string') return null
+
+  const date = new Date(sentAt)
+  if (Number.isNaN(date.getTime()) || date.toISOString() !== sentAt) return null
+
+  return timeFormatter.format(date)
+}
 
 export default function App() {
   const [connectionStatus, setConnectionStatus] = useState('Connecting')
@@ -16,6 +27,8 @@ export default function App() {
 
   const activeRoom = useRef(null)
   const pendingRequest = useRef(null)
+  const transcriptRef = useRef(null)
+  const followLatest = useRef(true)
 
   useEffect(() => {
     function handleConnect() {
@@ -61,6 +74,16 @@ export default function App() {
       socket.disconnect()
     }
   }, [])
+
+  useLayoutEffect(() => {
+    const transcript = transcriptRef.current
+    if (followLatest.current) transcript.scrollTop = transcript.scrollHeight
+  }, [messages])
+
+  function handleTranscriptScroll(event) {
+    const { scrollHeight, clientHeight, scrollTop } = event.currentTarget
+    followLatest.current = scrollHeight - clientHeight - scrollTop <= NEAR_BOTTOM
+  }
 
   function request(event, args, onSuccess) {
     if (!socket.connected || pendingRequest.current) return
@@ -115,6 +138,7 @@ export default function App() {
 
     request('room:join', [{ displayName: name, roomName: room }], (result) => {
       if (activeRoom.current !== result.roomName) {
+        followLatest.current = true
         setMessages([])
         setDraft('')
       }
@@ -160,8 +184,13 @@ export default function App() {
 
   return (
     <main>
-      <h1>RoomChat</h1>
-      <p role="status">Connection status: {connectionStatus}</p>
+      <header className="app-header">
+        <h1>RoomChat</h1>
+        <p className="connection-status" role="status" data-state={connectionStatus}>
+          <span className="status-dot" aria-hidden="true" />
+          Connection status: {connectionStatus}
+        </p>
+      </header>
 
       <form className="room-form" onSubmit={handleJoin}>
         <label>
@@ -173,7 +202,7 @@ export default function App() {
           <input value={roomName} onChange={(event) => setRoomName(event.target.value)} readOnly={busy} />
         </label>
         <div className="room-actions">
-          <button type="submit" disabled={!connected || busy}>
+          <button className="primary" type="submit" disabled={!connected || busy}>
             {pending === 'room:join' ? 'Joining…' : membership ? 'Switch Room' : 'Join Room'}
           </button>
           <button type="button" onClick={handleLeave} disabled={!canChat || busy}>
@@ -182,25 +211,41 @@ export default function App() {
         </div>
       </form>
 
-      <p role="status">
-        {membership ? `Active room: ${membership.roomName} · Joined as ${membership.displayName}` : 'No active room'}
-      </p>
       {error && <p className="error" role="alert">{error}</p>}
 
-      <section aria-labelledby="messages-title">
-        <h2 id="messages-title">Messages</h2>
-        <div className="transcript" role="log" aria-labelledby="messages-title" tabIndex={0}>
+      <section className="chat-panel" aria-labelledby="messages-title">
+        <div className="room-header">
+          <h2 id="messages-title">Messages</h2>
+          <p role="status">
+            {membership ? `Active room: ${membership.roomName} · Joined as ${membership.displayName}` : 'No active room'}
+          </p>
+        </div>
+        <div
+          className="transcript"
+          ref={transcriptRef}
+          onScroll={handleTranscriptScroll}
+          role="log"
+          aria-labelledby="messages-title"
+          tabIndex={0}
+        >
           {messages.length ? (
             <ul>
-              {messages.map(({ id, displayName, text }) => (
-                <li key={id}>
-                  <strong>{displayName}</strong>
-                  <p className="message-text">{text}</p>
-                </li>
-              ))}
+              {messages.map(({ id, displayName, text, sentAt }) => {
+                const time = formatMessageTime(sentAt)
+
+                return (
+                  <li key={id}>
+                    <div className="message-meta">
+                      <strong>{displayName}</strong>
+                      {time && <time dateTime={sentAt}>{time}</time>}
+                    </div>
+                    <p className="message-text">{text}</p>
+                  </li>
+                )
+              })}
             </ul>
           ) : (
-            <p>No messages yet.</p>
+            <p className="empty-transcript">No messages yet.</p>
           )}
         </div>
       </section>
@@ -215,11 +260,15 @@ export default function App() {
             disabled={!canChat}
             readOnly={busy}
             rows={3}
+            aria-describedby="message-shortcuts"
           />
         </label>
-        <button type="submit" disabled={!canChat || busy}>
-          {pending === 'message:send' ? 'Sending…' : 'Send'}
-        </button>
+        <div className="composer-actions">
+          <p id="message-shortcuts">Enter to send · Shift+Enter for a new line</p>
+          <button className="primary" type="submit" disabled={!canChat || busy}>
+            {pending === 'message:send' ? 'Sending…' : 'Send'}
+          </button>
+        </div>
       </form>
     </main>
   )
